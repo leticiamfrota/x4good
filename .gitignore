@@ -10,3 +10,4 @@ __pycache__/
 # Configurações locais de IDE
 .vscode/
 .idea/
+uploads/

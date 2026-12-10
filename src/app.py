@@ -1,6 +1,7 @@
 import streamlit as st
 from pathlib import Path
 import sys
+import base64
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
@@ -16,6 +17,9 @@ from src.repositories import (
     SocialRepository,
     UserRepository,
 )
+
+UPLOAD_DIR = Path("uploads")
+UPLOAD_DIR.mkdir(exist_ok=True)
 
 # ============================================================================
 # CONFIGURAÇÃO DA PÁGINA E INICIALIZAÇÃO DE RECURSOS
@@ -166,11 +170,43 @@ def render_feed(user: dict):
                     options=todos_usuarios,
                     format_func=lambda u: f"{u['nome']} (@{u['username']})",
                 )
-                midia_url = st.text_input("URL de Imagem/Mídia (opcional)", placeholder="https://...")
+                arquivo_local = st.file_uploader(
+                    "Enviar imagem ou vídeo do computador",
+                    type=["png", "jpg", "jpeg", "webp", "gif", "mp4", "webm", "mov"],
+                )
+                midia_url = st.text_input("Ou cole uma URL externa (opcional)", placeholder="https://...")
 
             if st.form_submit_button("Publicar", type="primary"):
                 try:
-                    midias = [{"tipo": "imagem", "url": midia_url}] if midia_url.strip() else []
+                    midias = []
+
+                    # 1. Prioriza arquivo enviado diretamente do computador
+                    if arquivo_local is not None:
+                        mime = arquivo_local.type or ""
+                        dados_bytes = arquivo_local.getvalue()
+
+                        if mime.startswith("image/"):
+                            b64 = base64.b64encode(dados_bytes).decode("utf-8")
+                            data_uri = f"data:{mime};base64,{b64}"
+                            midias.append({"tipo": "imagem", "url": data_uri})
+
+                        elif mime.startswith("video/"):
+                            destino = UPLOAD_DIR / f"{uid}_{arquivo_local.name}"
+                            destino.write_bytes(dados_bytes)
+                            midias.append({"tipo": "video", "url": str(destino)})
+
+                    # 2. Caso contrário, usa a URL externa se foi preenchida
+                    elif midia_url.strip():
+                        eh_video = any(
+                            midia_url.lower().endswith(ext) for ext in (".mp4", ".webm", ".mov")
+                        )
+                        midias.append(
+                            {
+                                "tipo": "video" if eh_video else "imagem",
+                                "url": midia_url.strip(),
+                            }
+                        )
+
                     content_repo.postar(
                         user_id=uid,
                         texto=texto,
@@ -205,10 +241,21 @@ def render_feed(user: dict):
 
                 st.write(post["texto"])
 
-                # Renderiza mídias associadas (se houver)
+                # Renderiza imagens e vídeos associados ao post
                 for midia in post.get("midias", []):
-                    if midia.get("url"):
-                        st.image(midia["url"], use_container_width=True)
+                    url = midia.get("url")
+                    tipo = midia.get("tipo", "imagem")
+                    if not url:
+                        continue
+                    try:
+                        if tipo == "video" or any(
+                            url.lower().endswith(ext) for ext in (".mp4", ".webm", ".mov")
+                        ):
+                            st.video(url)
+                        else:
+                            st.image(url, width=480)
+                    except Exception:
+                        st.warning(f"Mídia indisponível: {url}")
 
                 if post.get("hashtags"):
                     st.caption(" ".join(f"`#{tag}`" for tag in post["hashtags"]))
@@ -289,7 +336,7 @@ def render_feed(user: dict):
                 st.caption(f"Cluster: {p_rec['comunidade_nome']}")
                 if p_rec.get("bio"):
                     st.caption(p_rec["bio"])
-                if st.button("Seguir", key=f"rec_follow_{p_rec['user_id']}"):
+                if st.button("Seguir", key=f"rec_follow_{p_rec['user_id']}_{idx}"):
                     status = social_repo.seguir_usuario(uid, p_rec["user_id"])
                     st.toast(f"Status: {status}")
                     st.rerun()
@@ -321,7 +368,7 @@ def render_feed(user: dict):
                 with c_ad1:
                     st.link_button("Acessar", ad["url_destino"])
                 with c_ad2:
-                    if st.button("👍 Curtir", key=f"like_ad_{ad['ad_id']}"):
+                    if st.button("👍 Curtir", key=f"like_ad_{ad['ad_id']}_{idx}"):
                         content_repo.like_advertisement(uid, ad["ad_id"])
                         st.toast("Anúncio curtido!")
 
