@@ -478,7 +478,7 @@ def render_conexoes(user: dict):
 
         for m in restritos["mutados"]:
             cm1, cm2 = st.columns([3, 1])
-            cm1.write(f"🔇 **{m['nome']}** (`@{m['username']}`)")
+            cm1.write(f"🔇 **{m['nome']}** (`@{m['username']}`) • *{m.get('duracao', 'indeterminado')}*")
             if cm2.button("Desmutar", key=f"unmut_{m['user_id']}"):
                 social_repo.desmutar(uid, m["user_id"])
                 st.rerun()
