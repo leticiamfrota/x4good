@@ -78,6 +78,13 @@ h1, h2, h3, h4 { letter-spacing: -0.02em; }
 [data-testid="stElementContainer"]:has(.x4-card) { display: none; }
 [data-testid="stForm"] { padding: 1.4rem 1.4rem 1.1rem; }
 
+/* O Streamlit aplica margin-bottom: -1rem em todo bloco de markdown (para compensar
+   a margem dos parágrafos). Os blocos HTML próprios não têm essa margem, então
+   zeramos a compensação para que o elemento seguinte não suba por cima deles. */
+[data-testid="stMarkdownContainer"]:has(> .x4-row, > .x4-chips, > .x4-comment, > .x4-hero, > .x4-brand-sm) {
+    margin-bottom: 0 !important;
+}
+
 /* Botões */
 .stButton > button,
 .stFormSubmitButton > button,
@@ -85,14 +92,21 @@ h1, h2, h3, h4 { letter-spacing: -0.02em; }
 [data-testid="stPopover"] button {
     border-radius: 10px;
     font-weight: 500;
-    transition: all 0.15s ease;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease,
+                box-shadow 0.15s ease, transform 0.1s ease;
 }
 .stButton > button:hover,
+.stFormSubmitButton > button:hover,
 .stLinkButton > a:hover,
 [data-testid="stPopover"] button:hover {
     border-color: var(--x4-accent);
     color: var(--x4-accent-text);
+    background-color: var(--x4-accent-soft);
 }
+.stButton > button:active,
+.stFormSubmitButton > button:active,
+.stLinkButton > a:active,
+[data-testid="stPopover"] button:active { transform: scale(0.97); }
 button[data-testid*="Button-primary"],
 button[kind="primary"],
 button[kind="primaryFormSubmit"] {
@@ -105,6 +119,34 @@ button[kind="primary"]:hover,
 button[kind="primaryFormSubmit"]:hover {
     background: var(--x4-accent-hover) !important;
     border-color: var(--x4-accent-hover) !important;
+    box-shadow: 0 4px 14px rgba(79, 70, 229, 0.35);
+}
+
+/* Hovers: cartões, abas, expanders, campos e área de upload */
+[data-testid="stVerticalBlock"]:has(> [data-testid="stElementContainer"] .x4-card) {
+    transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+[data-testid="stVerticalBlock"]:has(> [data-testid="stElementContainer"] .x4-card):hover {
+    border-color: rgba(99, 102, 241, 0.45) !important;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
+}
+[data-testid="stVerticalBlock"]:has(> [data-testid="stElementContainer"] .x4-card):hover .x4-avatar {
+    transform: scale(1.06);
+}
+[data-testid="stTab"], button[data-baseweb="tab"] { transition: color 0.15s ease; }
+[data-testid="stTab"]:hover, [data-testid="stTab"]:hover *,
+button[data-baseweb="tab"]:hover p { color: var(--x4-accent-text) !important; }
+[data-testid="stExpander"] summary { border-radius: 12px; transition: background-color 0.15s ease, color 0.15s ease; }
+[data-testid="stExpander"] summary:hover { background-color: var(--x4-accent-soft); color: var(--x4-accent-text); }
+[data-testid="stTextInputRootElement"], [data-testid="stTextAreaRootElement"] { transition: border-color 0.15s ease; }
+[data-testid="stTextInputRootElement"]:hover,
+[data-testid="stTextAreaRootElement"]:hover,
+[data-baseweb="input"]:hover,
+[data-baseweb="textarea"]:hover { border-color: rgba(99, 102, 241, 0.55); }
+[data-testid="stFileUploaderDropzone"] { transition: border-color 0.15s ease, background-color 0.15s ease; }
+[data-testid="stFileUploaderDropzone"]:hover {
+    border-color: var(--x4-accent);
+    background-color: var(--x4-accent-soft);
 }
 
 /* Abas, campos, checkbox e barra de progresso na cor da marca
@@ -145,10 +187,13 @@ button[data-baseweb="tab"][aria-selected="true"] p,
     margin: 0;
     padding: 0.55rem 0.75rem;
     border-radius: 10px;
-    transition: background 0.15s ease;
+    transition: background 0.15s ease, transform 0.15s ease;
     cursor: pointer;
 }
-[data-testid="stSidebar"] [role="radiogroup"] label:hover { background: rgba(128, 128, 128, 0.10); }
+[data-testid="stSidebar"] [role="radiogroup"] label:hover {
+    background: rgba(128, 128, 128, 0.10);
+    transform: translateX(3px);
+}
 [data-testid="stSidebar"] [role="radiogroup"] label:has(input:checked) {
     background: var(--x4-accent-soft);
 }
@@ -177,10 +222,11 @@ button[data-baseweb="tab"][aria-selected="true"] p,
     display: flex; align-items: center; gap: 10px;
     font-weight: 800; font-size: 1.2rem; letter-spacing: -0.03em; margin-bottom: 0.75rem;
 }
-.x4-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.x4-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 0; }
 .x4-chip {
-    display: inline-flex; align-items: center; padding: 2px 10px; border-radius: 999px;
-    font-size: 0.78rem; font-weight: 500;
+    display: inline-block; max-width: 100%; padding: 2px 10px; border-radius: 999px;
+    font-size: 0.78rem; font-weight: 500; line-height: 1.5;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     background: var(--x4-accent-soft); color: var(--x4-accent-text);
 }
 .x4-chip.neutro { background: rgba(128, 128, 128, 0.13); color: inherit; }
@@ -194,6 +240,11 @@ button[data-baseweb="tab"][aria-selected="true"] p,
 .x4-avatar {
     border-radius: 50%; color: #FFFFFF; font-weight: 700; letter-spacing: 0.02em;
     display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+    transition: transform 0.2s ease;
+}
+@media (prefers-reduced-motion: reduce) {
+    .x4-avatar, [data-testid="stSidebar"] [role="radiogroup"] label,
+    .stButton > button, .stFormSubmitButton > button, .stLinkButton > a { transition: none; transform: none !important; }
 }
 .x4-comment { display: flex; gap: 10px; align-items: flex-start; padding: 0.35rem 0; }
 .x4-comment-body { line-height: 1.35; }
@@ -253,7 +304,9 @@ def render_chips(itens: list[tuple[str, str]]):
     itens = [(texto, variante) for texto, variante in itens if texto]
     if not itens:
         return
-    chips = "".join(f'<span class="x4-chip {v}">{escape(str(t))}</span>' for t, v in itens)
+    chips = "".join(
+        f'<span class="x4-chip {v}" title="{escape(str(t))}">{escape(str(t))}</span>' for t, v in itens
+    )
     st.markdown(f'<div class="x4-chips">{chips}</div>', unsafe_allow_html=True)
 
 
