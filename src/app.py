@@ -405,10 +405,16 @@ def render_conexoes(user: dict):
                         except Exception as exc:
                             st.error(str(exc))
                 with b2:
-                    if st.button("Silenciar", key=f"mut_{alvo_id}"):
-                        social_repo.mutar(uid, alvo_id)
-                        st.toast(f"@{alvo['username']} silenciado.")
-                        st.rerun()
+                    with st.popover("Silenciar"):
+                        duracao = st.selectbox(
+                            "Duração",
+                            ["indeterminado", "24 horas", "7 dias", "30 dias"],
+                            key=f"dur_mut_{alvo_id}",
+                        )
+                        if st.button("Confirmar", key=f"mut_{alvo_id}", type="primary"):
+                            social_repo.mutar(uid, alvo_id, duracao=duracao)
+                            st.toast(f"@{alvo['username']} silenciado ({duracao}).")
+                            st.rerun()
                 with b3:
                     if st.button("Bloquear", key=f"blk_{alvo_id}"):
                         social_repo.bloquear(uid, alvo_id, motivo="Bloqueio via interface")

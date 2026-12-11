@@ -152,7 +152,13 @@ MATCH (u1:User {user_id: $mutador_id}), (u2:User {user_id: $mutado_id})
 WHERE u1 <> u2
 MERGE (u1)-[m:MUTED]->(u2)
 SET m.timestamp = datetime(),
-    m.duracao = coalesce($duracao, 'indeterminado');
+    m.duracao = coalesce($duracao, 'indeterminado'),
+    m.expira_em = CASE $duracao
+        WHEN '24 horas' THEN datetime() + duration('P1D')
+        WHEN '7 dias' THEN datetime() + duration('P7D')
+        WHEN '30 dias' THEN datetime() + duration('P30D')
+        ELSE null
+    END;
 
 -- name: desmutar
 // Reativa a exibicao de posts de um usuario silenciado
@@ -175,7 +181,10 @@ RETURN collect(DISTINCT {user_id: bloq.user_id, username: bloq.username, nome: b
 MATCH (u:User {user_id: $user_id})
 MATCH (autor:User)-[:POSTED]->(p:Post)
 WHERE NOT (u)-[:BLOCKED]-(autor)
-  AND NOT (u)-[:MUTED]->(autor)
+  AND NOT EXISTS {
+    MATCH (u)-[m:MUTED]->(autor)
+    WHERE m.expira_em IS NULL OR m.expira_em > datetime()
+    }
   AND (
       autor = u
       OR autor.privacidade = 'publico'
