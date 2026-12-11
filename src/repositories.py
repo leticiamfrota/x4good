@@ -262,6 +262,8 @@ class ContentRepository(BaseRepository):
         topico: str | None = None,
         marcados_ids: list[str] | None = None,
         midias: list[dict[str, Any]] | None = None,
+        patrocinado: bool = False,
+        url_destino: str | None = None,
     ) -> str:
         midias_norm = []
         for idx, m in enumerate(midias or [], start=1):
@@ -278,6 +280,9 @@ class ContentRepository(BaseRepository):
         if not (texto and texto.strip()) and not midias_norm:
             raise ValueError("A publicação precisa conter texto ou pelo menos uma mídia.")
 
+        if patrocinado and not (url_destino and url_destino.strip()):
+            raise ValueError("Publicações patrocinadas exigem uma URL de destino.")
+
         post_id = self._new_id("p")
         params = {
             "user_id": user_id,
@@ -287,6 +292,9 @@ class ContentRepository(BaseRepository):
             "hashtags": self._extract_hashtags(texto or ""),
             "marcados_ids": marcados_ids or [],
             "midias": midias_norm,
+            "patrocinado": bool(patrocinado),
+            "ad_id": self._new_id("ad") if patrocinado else None,
+            "url_destino": url_destino.strip() if url_destino else None,
         }
         res = self.db.execute_write(self._q("postar"), params)
         return res[0]["post_id"]
@@ -445,8 +453,12 @@ class RecommendationRepository(BaseRepository):
             self._q("listar_anuncios_sugeridos"),
             {"user_id": user_id},
         )
-        return self._serialize_records(res)
-
+        anuncios = self._serialize_records(res)
+        for ad in anuncios:
+            ad["midias"] = [
+                m for m in ad.get("midias", []) if m and m.get("media_id") is not None
+            ]
+        return anuncios
 
 # REPOSITÓRIO DE AUDITORIA E SEGURANÇA
 

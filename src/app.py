@@ -25,8 +25,7 @@ UPLOAD_DIR.mkdir(exist_ok=True)
 # CONFIGURAÇÃO DA PÁGINA E INICIALIZAÇÃO DE RECURSOS
 # ============================================================================
 st.set_page_config(
-    page_title="GraphSocial • Neo4j",
-    page_icon="🕸️",
+    page_title="x4good • Neo4j",
     layout="wide",
 )
 
@@ -67,7 +66,7 @@ def formatar_data(dt) -> str:
 # TELA 1: LOGIN E CADASTRO DE PERFIL (COM TELEMETRIA DE DISPOSITIVO/LOCAL)
 # ============================================================================
 def render_auth():
-    st.title("🕸️ GraphSocial")
+    st.title("x4good")
     st.caption("Rede Social Orientada a Grafos • Neo4j AuraDB + Algoritmo Louvain")
 
     tab_login, tab_cadastro = st.tabs(["Entrar", "Criar Conta"])
@@ -163,6 +162,11 @@ def render_feed(user: dict):
             c1, c2 = st.columns(2)
             with c1:
                 topico = st.text_input("Tópico (opcional)", placeholder="Ex: Ciencia de Dados")
+                patrocinado = st.checkbox("📢 Publicar como conteúdo patrocinado")
+                url_destino = st.text_input(
+                    "URL de destino (obrigatória se patrocinado)",
+                    placeholder="https://...",
+                )
             with c2:
                 marcados = st.multiselect(
                     "Marcar pessoas (opcional)",
@@ -212,6 +216,8 @@ def render_feed(user: dict):
                         topico=topico,
                         marcados_ids=[m["user_id"] for m in marcados],
                         midias=midias,
+                        patrocinado=patrocinado,
+                        url_destino=url_destino,
                     )
                     st.success("Publicação criada!")
                     st.rerun()
@@ -319,7 +325,9 @@ def render_feed(user: dict):
         if st.button("🔄 Recalcular Comunidades", use_container_width=True):
             metricas = recommender.executar_clusterizacao()
             st.toast(
-                f"Louvain: {metricas['comunidades']} comunidades | Modularidade: {metricas['modularidade']}"
+                f"Louvain: {metricas['comunidades']} comunidades | "
+                f"Modularidade: {metricas['modularidade']} | "
+                f"Afinidades: {metricas.get('pares_similares', 0)}"
             )
             st.rerun()
 
@@ -332,6 +340,9 @@ def render_feed(user: dict):
             with st.container(border=True):
                 st.markdown(f"**{p_rec['nome']}** `@{p_rec['username']}`")
                 st.caption(f"Cluster: {p_rec['comunidade_nome']}")
+                if p_rec.get("afinidade", 0) > 0:
+                    pct = int(round(p_rec["afinidade"] * 100))
+                    st.caption(f"✨ {pct}% de afinidade • {p_rec.get('motivo_afinidade', '')}")
                 if p_rec.get("bio"):
                     st.caption(p_rec["bio"])
                 if st.button("Seguir", key=f"rec_follow_{p_rec['user_id']}_{idx}"):
@@ -359,12 +370,28 @@ def render_feed(user: dict):
             st.caption("Nenhum anúncio para sua comunidade.")
         for idx, ad in enumerate(anuncios):
             with st.container(border=True):
-                st.caption(f"📢 Patrocinado • {ad['comunidade_nome']}")
-                st.markdown(f"**{ad['titulo']}**")
-                st.write(ad["descricao"])
+                st.caption(
+                    f"📢 Patrocinado • {ad['comunidade_nome']} • **{ad['autor_nome']}** (`@{ad['autor_username']}`)"
+                )
+                st.write(ad["texto"])
+                for midia in ad.get("midias", []):
+                    url = midia.get("url")
+                    tipo = midia.get("tipo", "imagem")
+                    if not url:
+                        continue
+                    try:
+                        if tipo == "video" or any(
+                            url.lower().endswith(ext) for ext in (".mp4", ".webm", ".mov")
+                        ):
+                            st.video(url)
+                        else:
+                            st.image(url, use_container_width=True)
+                    except Exception:
+                        st.warning(f"Mídia indisponível: {url}")
                 c_ad1, c_ad2 = st.columns(2)
                 with c_ad1:
-                    st.link_button("Acessar", ad["url_destino"])
+                    if ad.get("url_destino"):
+                        st.link_button("Acessar", ad["url_destino"])
                 with c_ad2:
                     if st.button("👍 Curtir", key=f"like_ad_{ad['ad_id']}_{idx}"):
                         content_repo.like_advertisement(uid, ad["ad_id"])
@@ -395,7 +422,7 @@ def render_conexoes(user: dict):
                 st.markdown(
                     f"**{alvo['nome']}** `@{alvo['username']}` • *{alvo.get('privacidade', 'publico')}*"
                 )
-                b1, b2, b3 = st.columns(3)
+                b1, b2, b3, b4 = st.columns(4)
                 with b1:
                     if st.button("Seguir", key=f"flw_{alvo_id}"):
                         try:
@@ -420,7 +447,6 @@ def render_conexoes(user: dict):
                         social_repo.bloquear(uid, alvo_id, motivo="Bloqueio via interface")
                         st.warning(f"@{alvo['username']} bloqueado.")
                         st.rerun()
-
                 with b4:
                     if st.button("Ver seguidos", key=f"ver_seg_{alvo_id}"):
                         st.session_state[f"mostrar_seg_{alvo_id}"] = not st.session_state.get(

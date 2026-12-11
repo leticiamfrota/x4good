@@ -205,12 +205,19 @@ RETURN p.post_id AS post_id,
 ORDER BY p.criado_em DESC;
 
 -- name: obter_compartilhamentos
-// Retorna reposts realizados na rede, bloqueando exibicao se houver bloqueio com o autor ou quem compartilhou
+// Retorna reposts realizados na rede, respeitando bloqueios, silenciamentos com expiracao e seguimento
 MATCH (u:User {user_id: $user_id})
 MATCH (sharer:User)-[s:SHARES]->(p:Post)<-[:POSTED]-(autor:User)
 WHERE NOT (u)-[:BLOCKED]-(sharer)
   AND NOT (u)-[:BLOCKED]-(autor)
-  AND NOT (u)-[:MUTED]->(sharer)
+  AND NOT EXISTS {
+      MATCH (u)-[m1:MUTED]->(sharer)
+      WHERE m1.expira_em IS NULL OR m1.expira_em > datetime()
+  }
+  AND NOT EXISTS {
+      MATCH (u)-[m2:MUTED]->(autor)
+      WHERE m2.expira_em IS NULL OR m2.expira_em > datetime()
+  }
   AND (
       autor = u
       OR EXISTS((u)-[:FOLLOWS {status: 'ativo'}]->(autor))
@@ -277,8 +284,6 @@ FOREACH (_ IN CASE WHEN coalesce($patrocinado, false) = true THEN [1] ELSE [] EN
         MERGE (p)-[:MEMBER_OF]->(c)
     )
 )
-RETURN p.post_id AS post_id;
-
 RETURN DISTINCT p.post_id AS post_id;
 
 -- name: comentar
@@ -428,36 +433,47 @@ SET a.status = $status,
 RETURN a.status AS status;
 
 
-// RECOMENDAÇÕES BASEADAS EM COMUNIDADES (ALGORITMO DE LOUVAIN)
+// RECOMENDAÇÕES BASEADAS EM COMUNIDADES (LOUVAIN) E AFINIDADE (SIMILAR_TO)
 
 -- name: listar_recomendacoes_perfis
-// Sugere perfis pertencentes a mesma comunidade Louvain que ainda nao sao seguidos nem bloqueados
+// Sugere perfis da mesma comunidade Louvain ordenados pela afinidade [:SIMILAR_TO]
 MATCH (u:User {user_id: $user_id})-[:MEMBER_OF]->(c:Community)<-[:MEMBER_OF]-(sugerido:User)
 WHERE sugerido <> u
   AND NOT (u)-[:BLOCKED]-(sugerido)
   AND NOT (u)-[:FOLLOWS]->(sugerido)
-RETURN DISTINCT sugerido.user_id AS user_id,
+OPTIONAL MATCH (u)-[sim:SIMILAR_TO]->(sugerido)
+WITH sugerido, sim,
+     head(collect(DISTINCT {id: c.community_id, nome: c.nome})) AS comunidade
+RETURN sugerido.user_id AS user_id,
        sugerido.username AS username,
        sugerido.nome AS nome,
        sugerido.bio AS bio,
-       c.community_id AS community_id,
-       c.nome AS comunidade_nome
+       comunidade.id AS community_id,
+       comunidade.nome AS comunidade_nome,
+       coalesce(sim.score, 0.0) AS afinidade,
+       sim.motivo AS motivo_afinidade
+ORDER BY afinidade DESC, sugerido.nome ASC
 LIMIT 5;
 
 -- name: listar_recomendacoes_posts
-// Sugere posts nao visualizados da mesma comunidade Louvain, respeitando privacidade e bloqueios
+// Sugere posts organicos nao visualizados da mesma comunidade Louvain, ordenados pela afinidade com o autor
 MATCH (u:User {user_id: $user_id})-[:MEMBER_OF]->(c:Community)<-[:MEMBER_OF]-(p:Post)
 MATCH (autor:User)-[:POSTED]->(p)
 WHERE autor <> u
+  AND NOT p:Advertisement
   AND NOT (u)-[:BLOCKED]-(autor)
-  AND NOT (u)-[:MUTED]->(autor)
+  AND NOT EXISTS {
+      MATCH (u)-[m:MUTED]->(autor)
+      WHERE m.expira_em IS NULL OR m.expira_em > datetime()
+  }
   AND NOT (u)-[:VIEWED]->(p)
   AND (
       autor.privacidade = 'publico'
       OR EXISTS((u)-[:FOLLOWS {status: 'ativo'}]->(autor))
   )
+OPTIONAL MATCH (u)-[sim:SIMILAR_TO]->(autor)
 OPTIONAL MATCH (p)-[:HAS_TOPIC]->(t:Topic)
-WITH p, autor, t,
+WITH p, autor, t, sim,
      head(collect(DISTINCT {id: c.community_id, nome: c.nome})) AS comunidade
 RETURN p.post_id AS post_id,
        p.texto AS texto,
@@ -467,17 +483,19 @@ RETURN p.post_id AS post_id,
        autor.nome AS autor_nome,
        t.nome AS topico,
        comunidade.id AS community_id,
-       comunidade.nome AS comunidade_nome
-ORDER BY p.criado_em DESC
+       comunidade.nome AS comunidade_nome,
+       coalesce(sim.score, 0.0) AS afinidade
+ORDER BY afinidade DESC, p.criado_em DESC
 LIMIT 5;
 
 -- name: listar_anuncios_sugeridos
-// Sugere posts patrocinados (:Post:Advertisement) da mesma comunidade Louvain do usuario
+// Sugere posts patrocinados (:Post:Advertisement) da mesma comunidade Louvain, ordenados pela afinidade com o anunciante
 MATCH (u:User {user_id: $user_id})-[:MEMBER_OF]->(c:Community)<-[:MEMBER_OF]-(p:Post:Advertisement)
 MATCH (autor:User)-[:POSTED]->(p)
 WHERE NOT (u)-[:BLOCKED]-(autor)
+OPTIONAL MATCH (u)-[sim:SIMILAR_TO]->(autor)
 OPTIONAL MATCH (p)-[:HAS_MEDIA]->(m:Media)
-WITH p, autor,
+WITH p, autor, sim,
      head(collect(DISTINCT {id: c.community_id, nome: c.nome})) AS comunidade,
      collect(DISTINCT CASE WHEN m IS NOT NULL THEN {media_id: m.media_id, tipo: m.tipo, url: m.url} END) AS midias
 RETURN p.post_id AS post_id,
@@ -487,8 +505,9 @@ RETURN p.post_id AS post_id,
        autor.nome AS autor_nome,
        autor.username AS autor_username,
        comunidade.nome AS comunidade_nome,
-       midias
-ORDER BY p.criado_em DESC
+       midias,
+       coalesce(sim.score, 0.0) AS afinidade
+ORDER BY afinidade DESC, p.criado_em DESC
 LIMIT 3;
 
 
