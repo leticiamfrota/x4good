@@ -181,13 +181,13 @@ RETURN collect(DISTINCT {user_id: bloq.user_id, username: bloq.username, nome: b
 MATCH (u:User {user_id: $user_id})
 MATCH (autor:User)-[:POSTED]->(p:Post)
 WHERE NOT (u)-[:BLOCKED]-(autor)
+    AND NOT p:Advertisement
   AND NOT EXISTS {
     MATCH (u)-[m:MUTED]->(autor)
     WHERE m.expira_em IS NULL OR m.expira_em > datetime()
     }
   AND (
       autor = u
-      OR autor.privacidade = 'publico'
       OR EXISTS((u)-[:FOLLOWS {status: 'ativo'}]->(autor))
   )
 OPTIONAL MATCH (p)-[:HAS_TOPIC]->(t:Topic)
@@ -213,7 +213,6 @@ WHERE NOT (u)-[:BLOCKED]-(sharer)
   AND NOT (u)-[:MUTED]->(sharer)
   AND (
       autor = u
-      OR autor.privacidade = 'publico'
       OR EXISTS((u)-[:FOLLOWS {status: 'ativo'}]->(autor))
   )
 RETURN p.post_id AS post_id,
@@ -267,6 +266,18 @@ FOREACH (midia IN coalesce($midias, []) |
     })
     CREATE (p)-[:HAS_MEDIA {ordem: coalesce(midia.ordem, 1)}]->(m)
 )
+
+WITH DISTINCT u, p
+OPTIONAL MATCH (u)-[:MEMBER_OF]->(c:Community)
+FOREACH (_ IN CASE WHEN coalesce($patrocinado, false) = true THEN [1] ELSE [] END |
+    SET p:Advertisement,
+        p.ad_id = coalesce($ad_id, p.post_id),
+        p.url_destino = trim($url_destino)
+    FOREACH (__ IN CASE WHEN c IS NOT NULL THEN [1] ELSE [] END |
+        MERGE (p)-[:MEMBER_OF]->(c)
+    )
+)
+RETURN p.post_id AS post_id;
 
 RETURN DISTINCT p.post_id AS post_id;
 
@@ -461,15 +472,23 @@ ORDER BY p.criado_em DESC
 LIMIT 5;
 
 -- name: listar_anuncios_sugeridos
-// Sugere anuncios associados a mesma comunidade Louvain do usuario
-MATCH (u:User {user_id: $user_id})-[:MEMBER_OF]->(c:Community)<-[:MEMBER_OF]-(a:Advertisement)
-OPTIONAL MATCH (autor:User)-[:POSTED]->(a)
-WHERE autor IS NULL OR NOT (u)-[:BLOCKED]-(autor)
-RETURN DISTINCT a.ad_id AS ad_id,
-       a.titulo AS titulo,
-       a.descricao AS descricao,
-       a.url_destino AS url_destino,
-       c.nome AS comunidade_nome
+// Sugere posts patrocinados (:Post:Advertisement) da mesma comunidade Louvain do usuario
+MATCH (u:User {user_id: $user_id})-[:MEMBER_OF]->(c:Community)<-[:MEMBER_OF]-(p:Post:Advertisement)
+MATCH (autor:User)-[:POSTED]->(p)
+WHERE NOT (u)-[:BLOCKED]-(autor)
+OPTIONAL MATCH (p)-[:HAS_MEDIA]->(m:Media)
+WITH p, autor,
+     head(collect(DISTINCT {id: c.community_id, nome: c.nome})) AS comunidade,
+     collect(DISTINCT CASE WHEN m IS NOT NULL THEN {media_id: m.media_id, tipo: m.tipo, url: m.url} END) AS midias
+RETURN p.post_id AS post_id,
+       p.ad_id AS ad_id,
+       p.texto AS texto,
+       p.url_destino AS url_destino,
+       autor.nome AS autor_nome,
+       autor.username AS autor_username,
+       comunidade.nome AS comunidade_nome,
+       midias
+ORDER BY p.criado_em DESC
 LIMIT 3;
 
 
