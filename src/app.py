@@ -475,8 +475,7 @@ def render_feed(user: dict):
     # --- COLUNA ESQUERDA: PUBLICAR E TIMELINE ---
     with col_feed:
         titulo_pagina("dynamic_feed", "Feed", "Publicações suas e de quem você segue.")
-        todos_usuarios = [u for u in user_repo.listar_usuarios() if u["user_id"] != uid]
-
+        usuarios_marcaveis = social_repo.listar_seguidos_de(uid, uid)
         with st.form("form_postar", clear_on_submit=True):
             st.markdown("**:material/edit_square: Nova publicação**")
             texto = st.text_area(
@@ -488,6 +487,7 @@ def render_feed(user: dict):
             with c1:
                 topico = st.text_input("Tópico (opcional)", placeholder="Ex: Ciencia de Dados")
                 patrocinado = st.checkbox(":material/campaign: Publicar como conteúdo patrocinado")
+                patrocinado = bool(patrocinado)
                 url_destino = st.text_input(
                     "URL de destino (obrigatória se patrocinado)",
                     placeholder="https://...",
@@ -495,7 +495,7 @@ def render_feed(user: dict):
             with c2:
                 marcados = st.multiselect(
                     "Marcar pessoas (opcional)",
-                    options=todos_usuarios,
+                    options=usuarios_marcaveis,
                     format_func=lambda u: f"{u['nome']} (@{u['username']})",
                 )
                 arquivo_local = st.file_uploader(
@@ -585,6 +585,7 @@ def render_feed(user: dict):
 
                 render_chips(
                     [(post.get("topico"), "")]
+                    + [(f"@{m}", "destaque") for m in post.get("marcados") or []]
                     + [(f"#{tag}", "neutro") for tag in post.get("hashtags") or []]
                 )
 
@@ -722,8 +723,12 @@ def render_feed(user: dict):
         for idx, ad in enumerate(anuncios):
             with cartao():
                 render_chips([("Patrocinado", "destaque"), (ad.get("comunidade_nome"), "neutro")])
-                render_usuario(ad["autor_nome"], ad["autor_username"], tamanho=32)
-                st.write(ad["texto"])
+                render_usuario(
+                    ad.get("autor_nome", "Anunciante"),
+                    ad.get("autor_username", "patrocinado"),
+                    tamanho=32,
+                )
+                st.write(ad.get("texto") or ad.get("descricao", ""))
                 for midia in ad.get("midias", []):
                     url = midia.get("url")
                     tipo = midia.get("tipo", "imagem")
@@ -770,11 +775,13 @@ def render_conexoes(user: dict):
     with col1:
         titulo_secao("person_search", "Buscar usuários")
         termo = st.text_input("Buscar por nome ou @username", placeholder="Digite para filtrar...")
-        resultados = (
-            user_repo.buscar_usuarios(uid, termo)
-            if termo.strip()
-            else [u for u in user_repo.listar_usuarios() if u["user_id"] != uid]
-        )
+        if not termo.strip():
+            st.caption("Digite um nome ou @username para buscar perfis.")
+            resultados = []
+        else:
+            resultados = user_repo.buscar_usuarios(uid, termo)
+            if not resultados:
+                st.caption("Nenhum perfil encontrado para essa busca.")
 
         for alvo in resultados:
             alvo_id = alvo["user_id"]
@@ -787,6 +794,8 @@ def render_conexoes(user: dict):
                         alvo["username"],
                         detalhe="perfil privado" if privacidade == "privado" else "perfil público",
                     )
+                    if alvo.get("bio"):
+                        st.caption(alvo["bio"])
                 b1, b2, b3 = st.columns(3)
                 with b1:
                     if st.button(":material/person_add: Seguir", key=f"flw_{alvo_id}", use_container_width=True):
@@ -863,6 +872,8 @@ def render_conexoes(user: dict):
                     c_s1, c_s2 = st.columns([1.8, 1.4], vertical_alignment="center")
                     with c_s1:
                         render_usuario(seg["nome"], seg["username"], tamanho=32)
+                        if seg.get("bio"):
+                            st.caption(seg["bio"])
                     with c_s2:
                         if st.button(
                             ":material/person_remove: Deixar de seguir",
@@ -1057,6 +1068,8 @@ else:
         with cartao():
             render_usuario(usuario_logado["nome"], usuario_logado["username"], tamanho=44)
             st.caption(rotulo_privacidade(usuario_logado["privacidade"]))
+            if usuario_logado.get("bio"):
+                st.caption(usuario_logado["bio"])
         st.caption("Navegação")
         menu = st.radio(
             "Navegação",

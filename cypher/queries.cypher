@@ -11,11 +11,12 @@ RETURN u.user_id AS user_id,
 ORDER BY u.nome;
 
 -- name: obter_usuario_auth
-// Busca dados do usuario (incluindo senha_hash) para validacao de login e acoes sensiveis
+// Busca dados do usuario (incluindo senha_hash e bio) para validacao de login e acoes sensiveis
 MATCH (u:User {username: toLower(trim($username))})
 RETURN u.user_id AS user_id,
        u.username AS username,
        u.nome AS nome,
+       u.bio AS bio,
        u.privacidade AS privacidade,
        u.senha_hash AS senha_hash;
 
@@ -32,7 +33,7 @@ CREATE (u:User {
 });
 
 -- name: buscar_usuarios
-// Pesquisa perfis por nome ou username, ocultando o proprio usuario e qualquer bloqueio bidirecional
+// Pesquisa perfis por nome ou username, respeitando bloqueios e privacidade
 MATCH (u:User {user_id: $user_id})
 MATCH (buscado:User)
 WHERE buscado <> u
@@ -41,9 +42,16 @@ WHERE buscado <> u
       toLower(buscado.nome) CONTAINS toLower(trim($termo))
       OR toLower(buscado.username) CONTAINS toLower(trim($termo))
   )
+  AND (
+      buscado.privacidade = 'publico'
+      OR EXISTS((u)-[:FOLLOWS {status: 'ativo'}]->(buscado))
+      OR toLower(buscado.username) = toLower(trim($termo))
+  )
 RETURN buscado.user_id AS user_id,
        buscado.username AS username,
-       buscado.nome AS nome
+       buscado.nome AS nome,
+       buscado.bio AS bio,
+       buscado.privacidade AS privacidade
 ORDER BY buscado.nome;
 
 
@@ -123,6 +131,7 @@ WHERE NOT (u)-[:BLOCKED]-(seguido)
 RETURN seguido.user_id AS user_id,
        seguido.username AS username,
        seguido.nome AS nome,
+       seguido.bio AS bio,
        seguido.privacidade AS privacidade
 ORDER BY seguido.nome;
 
@@ -181,11 +190,11 @@ RETURN collect(DISTINCT {user_id: bloq.user_id, username: bloq.username, nome: b
 MATCH (u:User {user_id: $user_id})
 MATCH (autor:User)-[:POSTED]->(p:Post)
 WHERE NOT (u)-[:BLOCKED]-(autor)
-    AND NOT p:Advertisement
+  AND NOT p:Advertisement
   AND NOT EXISTS {
-    MATCH (u)-[m:MUTED]->(autor)
-    WHERE m.expira_em IS NULL OR m.expira_em > datetime()
-    }
+      MATCH (u)-[m:MUTED]->(autor)
+      WHERE m.expira_em IS NULL OR m.expira_em > datetime()
+  }
   AND (
       autor = u
       OR EXISTS((u)-[:FOLLOWS {status: 'ativo'}]->(autor))
@@ -193,6 +202,8 @@ WHERE NOT (u)-[:BLOCKED]-(autor)
 OPTIONAL MATCH (p)-[:HAS_TOPIC]->(t:Topic)
 OPTIONAL MATCH (p)-[:HAS_HASHTAG]->(h:Hashtag)
 OPTIONAL MATCH (p)-[:HAS_MEDIA]->(m:Media)
+OPTIONAL MATCH (marc:User)-[:TAGGED_IN]->(p)
+WHERE marc IS NULL OR NOT (u)-[:BLOCKED]-(marc)
 RETURN p.post_id AS post_id,
        p.texto AS texto,
        p.criado_em AS criado_em,
@@ -201,6 +212,7 @@ RETURN p.post_id AS post_id,
        autor.nome AS autor_nome,
        t.nome AS topico,
        collect(DISTINCT h.tag) AS hashtags,
+       collect(DISTINCT marc.username) AS marcados,
        collect(DISTINCT {media_id: m.media_id, tipo: m.tipo, url: m.url}) AS midias
 ORDER BY p.criado_em DESC;
 
@@ -257,8 +269,12 @@ FOREACH (tag IN coalesce($hashtags, []) |
 WITH u, p
 OPTIONAL MATCH (m:User)
 WHERE m.user_id IN coalesce($marcados_ids, [])
-    AND m <> u
-    AND NOT (u)-[:BLOCKED]-(m)
+  AND m <> u
+  AND NOT (u)-[:BLOCKED]-(m)
+  AND (
+      EXISTS((u)-[:FOLLOWS {status: 'ativo'}]->(m))
+      OR EXISTS((m)-[:FOLLOWS {status: 'ativo'}]->(u))
+  )
 FOREACH (_ IN CASE WHEN m IS NOT NULL THEN [1] ELSE [] END |
     MERGE (m)-[:TAGGED_IN {timestamp: datetime()}]->(p)
 )
