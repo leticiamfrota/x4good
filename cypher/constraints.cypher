@@ -46,6 +46,7 @@ CREATE CONSTRAINT user_username_notnull IF NOT EXISTS FOR (u:User) REQUIRE u.use
 CREATE CONSTRAINT user_nome_notnull IF NOT EXISTS FOR (u:User) REQUIRE u.nome IS NOT NULL;
 CREATE CONSTRAINT user_privacidade_notnull IF NOT EXISTS FOR (u:User) REQUIRE u.privacidade IS NOT NULL;
 CREATE CONSTRAINT user_criado_notnull IF NOT EXISTS FOR (u:User) REQUIRE u.criado_em IS NOT NULL;
+CREATE CONSTRAINT user_senhahash_notnull IF NOT EXISTS FOR (u:User) REQUIRE u.senha_hash IS NOT NULL;
 
 // Post
 CREATE CONSTRAINT post_id_notnull IF NOT EXISTS FOR (p:Post) REQUIRE p.post_id IS NOT NULL;

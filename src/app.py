@@ -163,7 +163,6 @@ def render_feed(user: dict):
             c1, c2 = st.columns(2)
             with c1:
                 topico = st.text_input("Tópico (opcional)", placeholder="Ex: Ciencia de Dados")
-                visibilidade = st.selectbox("Visibilidade", ["publico", "seguidores"])
             with c2:
                 marcados = st.multiselect(
                     "Marcar pessoas (opcional)",
@@ -210,7 +209,6 @@ def render_feed(user: dict):
                     content_repo.postar(
                         user_id=uid,
                         texto=texto,
-                        visibilidade=visibilidade,
                         topico=topico,
                         marcados_ids=[m["user_id"] for m in marcados],
                         midias=midias,
@@ -416,6 +414,24 @@ def render_conexoes(user: dict):
                         social_repo.bloquear(uid, alvo_id, motivo="Bloqueio via interface")
                         st.warning(f"@{alvo['username']} bloqueado.")
                         st.rerun()
+
+                with b4:
+                    if st.button("Ver seguidos", key=f"ver_seg_{alvo_id}"):
+                        st.session_state[f"mostrar_seg_{alvo_id}"] = not st.session_state.get(
+                            f"mostrar_seg_{alvo_id}", False
+                        )
+
+                if st.session_state.get(f"mostrar_seg_{alvo_id}", False):
+                    seguidos_do_alvo = social_repo.listar_seguidos_de(uid, alvo_id)
+                    if not seguidos_do_alvo:
+                        st.caption("Lista oculta (perfil privado) ou usuário não segue ninguém.")
+                    else:
+                        st.caption(
+                            "Segue: "
+                            + ", ".join(
+                                f"**{s['nome']}** (`@{s['username']}`)" for s in seguidos_do_alvo
+                            )
+                        )
 
     with col2:
         st.markdown("#### Solicitações Pendentes")

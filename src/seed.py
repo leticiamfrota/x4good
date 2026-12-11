@@ -90,13 +90,11 @@ def seed_data(db: Neo4jConnection):
     MERGE (p1:Post {post_id: 'p1'})
     ON CREATE SET
         p1.texto = 'Fazendo o trabalho de sistemas de armazenamento de dados não-relacionais. Modelando redes sociais com #Neo4j #DataScience',
-        p1.visibilidade = 'publico',
         p1.criado_em = datetime()
 
     MERGE (p2:Post {post_id: 'p2'})
     ON CREATE SET
         p2.texto = 'Tive 2h de sono e vocês?',
-        p2.visibilidade = 'publico',
         p2.criado_em = datetime()
 
     // 3. Criar Comentario

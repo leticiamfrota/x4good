@@ -186,7 +186,6 @@ OPTIONAL MATCH (p)-[:HAS_HASHTAG]->(h:Hashtag)
 OPTIONAL MATCH (p)-[:HAS_MEDIA]->(m:Media)
 RETURN p.post_id AS post_id,
        p.texto AS texto,
-       p.visibilidade AS visibilidade,
        p.criado_em AS criado_em,
        autor.user_id AS autor_id,
        autor.username AS autor_username,
@@ -219,12 +218,11 @@ RETURN p.post_id AS post_id,
 ORDER BY s.timestamp DESC;
 
 -- name: postar
-// Cria publicacao e vincula opcionalmente Topico (1..1), Hashtags, Marcacoes e Midias
+// Cria publicacao e vincula opcionalmente Topico, Hashtags, Marcacoes e Midias
 MATCH (u:User {user_id: $user_id})
 CREATE (p:Post {
     post_id: $post_id,
     texto: $texto,
-    visibilidade: coalesce($visibilidade, 'publico'),
     criado_em: datetime()
 })
 CREATE (u)-[:POSTED {timestamp: datetime()}]->(p)
@@ -242,13 +240,13 @@ FOREACH (tag IN coalesce($hashtags, []) |
 )
 
 WITH u, p
-CALL {
-    WITH u, p
-    UNWIND coalesce($marcados_ids, []) AS m_id
-    MATCH (m:User {user_id: m_id})
-    WHERE m <> u AND NOT (u)-[:BLOCKED]-(m)
-    MERGE (u)-[:TAGGED_IN {timestamp: datetime(), post_id: p.post_id}]->(m)
-}
+OPTIONAL MATCH (m:User)
+WHERE m.user_id IN coalesce($marcados_ids, [])
+    AND m <> u
+    AND NOT (u)-[:BLOCKED]-(m)
+FOREACH (_ IN CASE WHEN m IS NOT NULL THEN [1] ELSE [] END |
+    MERGE (m)-[:TAGGED_IN {timestamp: datetime()}]->(p)
+)
 
 WITH u, p
 FOREACH (midia IN coalesce($midias, []) |
@@ -378,8 +376,9 @@ CREATE (e:Event {
 })
 CREATE (u)-[:CREATED_EVENT {timestamp: datetime()}]->(e)
 WITH e
+// vincular localizações que realmente existam cadastradas
+OPTIONAL MATCH (l:Location {location_id: $location_id})
 FOREACH (_ IN CASE WHEN $location_id IS NOT NULL AND trim($location_id) <> '' THEN [1] ELSE [] END |
-    MERGE (l:Location {location_id: $location_id})
     MERGE (e)-[:AT_LOCATION]->(l)
 )
 RETURN e.event_id AS event_id;
@@ -438,14 +437,17 @@ WHERE autor <> u
       OR EXISTS((u)-[:FOLLOWS {status: 'ativo'}]->(autor))
   )
 OPTIONAL MATCH (p)-[:HAS_TOPIC]->(t:Topic)
-RETURN DISTINCT p.post_id AS post_id,
+WITH p, autor, t,
+     head(collect(DISTINCT {id: c.community_id, nome: c.nome})) AS comunidade
+RETURN p.post_id AS post_id,
        p.texto AS texto,
        p.criado_em AS criado_em,
        autor.user_id AS autor_id,
        autor.username AS autor_username,
        autor.nome AS autor_nome,
        t.nome AS topico,
-       c.nome AS comunidade_nome
+       comunidade.id AS community_id,
+       comunidade.nome AS comunidade_nome
 ORDER BY p.criado_em DESC
 LIMIT 5;
 
