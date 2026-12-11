@@ -27,7 +27,6 @@ class BaseRepository:
         return self.queries[name]
 
     @staticmethod
-    # Cria um gerador de identificadores únicos para os novos nós do banco
     def _new_id(prefix: str) -> str:
         return f"{prefix}_{uuid.uuid4().hex[:8]}"
 
@@ -60,7 +59,6 @@ class BaseRepository:
             salt_hex, _ = senha_armazenada.split("$", 1)
             calculado = cls.hash_senha(senha_digitada, salt=salt_hex)
             return hmac.compare_digest(calculado, senha_armazenada)
-        # Compatibilidade caso o seed.py tenha usado hashlib.sha256(senha.encode()).hexdigest()
         sha_simples = hashlib.sha256(senha_digitada.encode("utf-8")).hexdigest()
         return hmac.compare_digest(sha_simples, senha_armazenada)
 
@@ -136,8 +134,22 @@ class UserRepository(BaseRepository):
         )
         return self._serialize_records(res)
 
+    def obter_perfil_detalhado(self, user_id: str, alvo_id: str) -> dict[str, Any] | None:
+        res = self.db.execute_read(
+            self._q("obter_perfil_detalhado"),
+            {"user_id": user_id, "alvo_id": alvo_id},
+        )
+        if not res:
+            return None
+        perfil = self._serialize_value(res[0])
+        perfil["seguidores"] = [
+            s for s in perfil.get("seguidores", []) if s and s.get("user_id")
+        ]
+        return perfil
+
 
 # REPOSITÓRIO DE GRAFO SOCIAL (SEGUIR, AMIZADE, BLOQUEIO, SILENCIAMENTO)
+
 class SocialRepository(BaseRepository):
     def seguir_usuario(self, seguidor_id: str, seguido_id: str) -> str:
         if seguidor_id == seguido_id:
@@ -229,7 +241,6 @@ class SocialRepository(BaseRepository):
         if not res:
             return {"bloqueados": [], "mutados": []}
         row = res[0]
-        # Filtra entradas vazias geradas pelo OPTIONAL MATCH + collect
         bloqueados = [b for b in row.get("bloqueados", []) if b.get("user_id")]
         mutados = [m for m in row.get("mutados", []) if m.get("user_id")]
         return {"bloqueados": bloqueados, "mutados": mutados}
@@ -238,13 +249,31 @@ class SocialRepository(BaseRepository):
 # REPOSITÓRIO DE CONTEÚDO, FEED E ENGAJAMENTO
 
 class ContentRepository(BaseRepository):
+    def listar_marcaveis(self, user_id: str) -> list[dict[str, Any]]:
+        res = self.db.execute_read(
+            self._q("listar_marcaveis"),
+            {"user_id": user_id},
+        )
+        return self._serialize_records(res)
+
     def obter_feed(self, user_id: str) -> list[dict[str, Any]]:
         res = self.db.execute_read(self._q("obter_feed"), {"user_id": user_id})
         posts = self._serialize_records(res)
         for post in posts:
-            # Limpa objeto nulo gerado pelo OPTIONAL MATCH + collect quando não há mídia
             post["midias"] = [
                 m for m in post.get("midias", []) if m.get("media_id") is not None
+            ]
+        return posts
+
+    def listar_posts_usuario(self, user_id: str, alvo_id: str) -> list[dict[str, Any]]:
+        res = self.db.execute_read(
+            self._q("listar_posts_usuario"),
+            {"user_id": user_id, "alvo_id": alvo_id},
+        )
+        posts = self._serialize_records(res)
+        for post in posts:
+            post["midias"] = [
+                m for m in post.get("midias", []) if m and m.get("media_id") is not None
             ]
         return posts
 
@@ -459,6 +488,7 @@ class RecommendationRepository(BaseRepository):
                 m for m in ad.get("midias", []) if m and m.get("media_id") is not None
             ]
         return anuncios
+
 
 # REPOSITÓRIO DE AUDITORIA E SEGURANÇA
 

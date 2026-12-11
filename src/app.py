@@ -78,9 +78,6 @@ h1, h2, h3, h4 { letter-spacing: -0.02em; }
 [data-testid="stElementContainer"]:has(.x4-card) { display: none; }
 [data-testid="stForm"] { padding: 1.4rem 1.4rem 1.1rem; }
 
-/* O Streamlit aplica margin-bottom: -1rem em todo bloco de markdown (para compensar
-   a margem dos parágrafos). Os blocos HTML próprios não têm essa margem, então
-   zeramos a compensação para que o elemento seguinte não suba por cima deles. */
 [data-testid="stMarkdownContainer"]:has(> .x4-row, > .x4-chips, > .x4-comment, > .x4-hero, > .x4-brand-sm) {
     margin-bottom: 0 !important;
 }
@@ -122,7 +119,7 @@ button[kind="primaryFormSubmit"]:hover {
     box-shadow: 0 4px 14px rgba(79, 70, 229, 0.35);
 }
 
-/* Hovers: cartões, abas, expanders, campos e área de upload */
+/* Hovers */
 [data-testid="stVerticalBlock"]:has(> [data-testid="stElementContainer"] .x4-card) {
     transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
@@ -149,8 +146,7 @@ button[data-baseweb="tab"]:hover p { color: var(--x4-accent-text) !important; }
     background-color: var(--x4-accent-soft);
 }
 
-/* Abas, campos, checkbox e barra de progresso na cor da marca
-   (seletores para o Streamlit atual e para versões com BaseWeb, como a 1.38) */
+/* Abas, campos, checkbox e barra de progresso */
 [data-baseweb="tab-highlight"],
 [role="tablist"] .react-aria-SelectionIndicator { background-color: var(--x4-accent) !important; }
 button[data-baseweb="tab"][aria-selected="true"] p,
@@ -201,7 +197,6 @@ button[data-baseweb="tab"][aria-selected="true"] p,
     color: var(--x4-accent-text);
     font-weight: 600;
 }
-/* esconde a bolinha do rádio (versão atual e versões com BaseWeb) */
 [data-testid="stSidebar"] [role="radiogroup"] label > div > div:first-child:not([data-testid]),
 [data-testid="stSidebar"] [role="radiogroup"] label[data-baseweb="radio"] > div:first-child { display: none; }
 
@@ -278,7 +273,6 @@ def _iniciais(nome: str) -> str:
 
 
 def avatar_html(nome: str, tamanho: int = 40) -> str:
-    """Avatar circular com as iniciais; a cor é fixa para cada nome."""
     cor = PALETA_AVATAR[sum(ord(c) for c in (nome or "")) % len(PALETA_AVATAR)]
     return (
         f'<div class="x4-avatar" style="width:{tamanho}px;height:{tamanho}px;'
@@ -287,7 +281,6 @@ def avatar_html(nome: str, tamanho: int = 40) -> str:
 
 
 def render_usuario(nome: str, username: str, detalhe: str = "", tamanho: int = 40, direita: str = ""):
-    """Linha com avatar, nome, @username e (opcionalmente) um texto alinhado à direita."""
     detalhe_html = f" · {escape(detalhe)}" if detalhe else ""
     direita_html = f'<span class="x4-muted">{escape(direita)}</span>' if direita else ""
     st.markdown(
@@ -300,7 +293,6 @@ def render_usuario(nome: str, username: str, detalhe: str = "", tamanho: int = 4
 
 
 def render_chips(itens: list[tuple[str, str]]):
-    """Etiquetas arredondadas; cada item é (texto, variante: '', 'neutro' ou 'destaque')."""
     itens = [(texto, variante) for texto, variante in itens if texto]
     if not itens:
         return
@@ -311,7 +303,6 @@ def render_chips(itens: list[tuple[str, str]]):
 
 
 def cartao():
-    """st.container com borda + marcador invisível que o CSS usa para estilizá-lo como cartão."""
     container = st.container(border=True)
     container.markdown('<span class="x4-card"></span>', unsafe_allow_html=True)
     return container
@@ -333,9 +324,13 @@ def rotulo_privacidade(privacidade: str) -> str:
     return ":material/public: Perfil público"
 
 
+def abrir_perfil(alvo_id: str):
+    st.session_state["perfil_selecionado"] = alvo_id
+    st.rerun()
+
+
 @st.cache_resource
 def init_backend():
-    """Mantém a conexão com o Neo4j AuraDB e o dicionário de queries em cache."""
     db = Neo4jConnection()
     queries = load_queries("cypher/queries.cypher")
     return db, queries
@@ -357,6 +352,8 @@ if "alerta_login" not in st.session_state:
     st.session_state["alerta_login"] = None
 if "dispositivo_atual" not in st.session_state:
     st.session_state["dispositivo_atual"] = None
+if "perfil_selecionado" not in st.session_state:
+    st.session_state["perfil_selecionado"] = None
 
 
 def formatar_data(dt) -> str:
@@ -366,7 +363,237 @@ def formatar_data(dt) -> str:
 
 
 # ============================================================================
-# TELA 1: LOGIN E CADASTRO DE PERFIL (COM TELEMETRIA DE DISPOSITIVO/LOCAL)
+# COMPONENTE COMPARTILHADO: CARD DE POST (USADO NO FEED E NO PERFIL)
+# ============================================================================
+def render_card_post(post: dict, uid: str, prefixo_key: str = "feed"):
+    pid = post["post_id"]
+    with cartao():
+        render_usuario(
+            post["autor_nome"],
+            post["autor_username"],
+            direita=formatar_data(post["criado_em"]),
+        )
+
+        st.write(post["texto"])
+
+        for midia in post.get("midias", []):
+            url = midia.get("url")
+            tipo = midia.get("tipo", "imagem")
+            if not url:
+                continue
+            try:
+                if tipo == "video" or any(
+                    url.lower().endswith(ext) for ext in (".mp4", ".webm", ".mov")
+                ):
+                    st.video(url)
+                else:
+                    st.image(url, width=480)
+            except Exception:
+                st.warning(f"Mídia indisponível: {url}", icon=":material/broken_image:")
+
+        render_chips(
+            [(post.get("topico"), "")]
+            + [(f"@{m}", "destaque") for m in post.get("marcados") or []]
+            + [(f"#{tag}", "neutro") for tag in post.get("hashtags") or []]
+        )
+
+        curtidas = content_repo.obter_curtidas_post(uid, pid)
+        comentarios = content_repo.obter_comentarios_post(uid, pid)
+        ja_curtiu = any(c["user_id"] == uid for c in curtidas)
+
+        a1, a2, a3, a4 = st.columns(4, vertical_alignment="center")
+        with a1:
+            if ja_curtiu:
+                if st.button(
+                    f":material/favorite: Curtido · {len(curtidas)}",
+                    key=f"{prefixo_key}_unlike_{pid}",
+                    type="primary",
+                    help="Clique para descurtir",
+                    use_container_width=True,
+                ):
+                    content_repo.descurtir_post(uid, pid)
+                    st.rerun()
+            else:
+                if st.button(
+                    f":material/favorite: Curtir · {len(curtidas)}",
+                    key=f"{prefixo_key}_like_{pid}",
+                    use_container_width=True,
+                ):
+                    content_repo.like_post(uid, pid, reacao="love")
+                    st.rerun()
+        with a2:
+            if st.button(":material/repeat: Repostar", key=f"{prefixo_key}_share_{pid}", use_container_width=True):
+                try:
+                    content_repo.compartilhar(uid, pid)
+                    st.toast("Post compartilhado!", icon=":material/repeat:")
+                except Exception as exc:
+                    st.error(str(exc), icon=":material/error:")
+        with a3:
+            if st.button(":material/visibility: Marcar visto", key=f"{prefixo_key}_view_{pid}", use_container_width=True):
+                content_repo.registrar_visualizacao(uid, pid)
+                st.toast("Visualização registrada no grafo.", icon=":material/visibility:")
+        with a4:
+            st.caption(f":material/chat_bubble: {len(comentarios)} comentários")
+
+        with st.expander(f":material/forum: Ver / adicionar comentários ({len(comentarios)})"):
+            for com in comentarios:
+                st.markdown(
+                    f'<div class="x4-comment">{avatar_html(com["autor_nome"], 28)}'
+                    f'<div class="x4-comment-body"><span class="x4-user-name">{escape(com["autor_nome"] or "")}</span> '
+                    f'<span class="x4-user-handle">@{escape(com["autor_username"] or "")}</span>'
+                    f'<div>{escape(com["texto"] or "")}</div></div></div>',
+                    unsafe_allow_html=True,
+                )
+            with st.form(f"{prefixo_key}_form_com_{pid}", clear_on_submit=True):
+                txt_com = st.text_input("Escreva um comentário...", key=f"{prefixo_key}_in_com_{pid}")
+                if st.form_submit_button(":material/send: Comentar"):
+                    try:
+                        content_repo.comentar(uid, pid, txt_com)
+                        st.rerun()
+                    except Exception as exc:
+                        st.error(str(exc), icon=":material/error:")
+
+
+# ============================================================================
+# VISUALIZAÇÃO DEDICADA DE PERFIL (PÚBLICO VS. PRIVADO)
+# ============================================================================
+def render_perfil_detalhe(uid: str, alvo_id: str):
+    if st.button(":material/arrow_back: Voltar", key="voltar_perfil"):
+        st.session_state["perfil_selecionado"] = None
+        st.rerun()
+
+    perfil = user_repo.obter_perfil_detalhado(uid, alvo_id)
+    if not perfil:
+        st.error("Perfil não encontrado ou indisponível.", icon=":material/error:")
+        return
+
+    eh_proprio = uid == alvo_id
+    privacidade = perfil.get("privacidade", "publico")
+    status_seg = perfil.get("status_seguindo")
+    pode_ver = bool(perfil.get("pode_ver_conteudo"))
+    silenciado = bool(perfil.get("silenciado"))
+
+    with cartao():
+        render_usuario(
+            perfil["nome"],
+            perfil["username"],
+            detalhe="perfil privado" if privacidade == "privado" else "perfil público",
+            tamanho=54,
+            direita=f"Membro desde {formatar_data(perfil.get('criado_em'))}",
+        )
+
+        bio_texto = (perfil.get("bio") or "").strip()
+        if bio_texto:
+            st.markdown(f"> {bio_texto}")
+        else:
+            st.caption("Este usuário ainda não adicionou uma bio.")
+
+        chips_perfil = [
+            (
+                rotulo_privacidade(privacidade)
+                .replace(":material/lock: ", "")
+                .replace(":material/public: ", ""),
+                "neutro",
+            )
+        ]
+        if perfil.get("me_segue") and not eh_proprio:
+            chips_perfil.append(("Segue você", ""))
+        if status_seg == "ativo" and perfil.get("me_segue") and not eh_proprio:
+            chips_perfil.append(("Amigos mútuos", "destaque"))
+        if silenciado:
+            chips_perfil.append(("Silenciado", "neutro"))
+        render_chips(chips_perfil)
+
+        if not eh_proprio:
+            st.write("")
+            c1, c2, c3 = st.columns(3)
+            with c1:
+                if status_seg == "ativo":
+                    if st.button(":material/person_remove: Deixar de seguir", key=f"prof_unflw_{alvo_id}", use_container_width=True):
+                        social_repo.parar_seguir(uid, alvo_id)
+                        st.rerun()
+                elif status_seg == "pendente":
+                    if st.button(":material/hourglass_top: Solicitação enviada (Cancelar)", key=f"prof_cancel_{alvo_id}", use_container_width=True):
+                        social_repo.parar_seguir(uid, alvo_id)
+                        st.rerun()
+                else:
+                    rotulo_seguir = ":material/person_add: Solicitar seguimento" if privacidade == "privado" else ":material/person_add: Seguir"
+                    if st.button(rotulo_seguir, key=f"prof_flw_{alvo_id}", type="primary", use_container_width=True):
+                        try:
+                            res = social_repo.seguir_usuario(uid, alvo_id)
+                            st.toast(f"Status: {res}", icon=":material/check_circle:")
+                            st.rerun()
+                        except Exception as exc:
+                            st.error(str(exc), icon=":material/error:")
+
+            with c2:
+                if silenciado:
+                    if st.button(":material/volume_up: Desmutar", key=f"prof_unmut_{alvo_id}", use_container_width=True):
+                        social_repo.desmutar(uid, alvo_id)
+                        st.toast(f"@{perfil['username']} reativado.", icon=":material/volume_up:")
+                        st.rerun()
+                else:
+                    with st.popover(":material/volume_off: Silenciar", use_container_width=True):
+                        duracao = st.selectbox(
+                            "Duração",
+                            ["indeterminado", "24 horas", "7 dias", "30 dias"],
+                            key=f"prof_dur_mut_{alvo_id}",
+                        )
+                        if st.button("Confirmar silenciamento", key=f"prof_mut_{alvo_id}", type="primary"):
+                            social_repo.mutar(uid, alvo_id, duracao=duracao)
+                            st.toast(f"@{perfil['username']} silenciado ({duracao}).", icon=":material/volume_off:")
+                            st.rerun()
+
+            with c3:
+                if st.button(":material/block: Bloquear", key=f"prof_blk_{alvo_id}", use_container_width=True):
+                    social_repo.bloquear(uid, alvo_id, motivo="Bloqueio via perfil")
+                    st.session_state["perfil_selecionado"] = None
+                    st.warning(f"@{perfil['username']} bloqueado.", icon=":material/block:")
+                    st.rerun()
+
+    st.write("")
+
+    if not pode_ver:
+        with cartao():
+            st.markdown("#### :material/lock: Esta conta é privada")
+            st.caption("Siga este perfil para visualizar seus seguidores e suas publicações.")
+        return
+
+    seguidores = perfil.get("seguidores", [])
+    posts_usuario = content_repo.listar_posts_usuario(uid, alvo_id)
+
+    tab_posts, tab_seg = st.tabs([
+        f":material/article: Posts ({len(posts_usuario)})",
+        f":material/group: Seguidores ({len(seguidores)})",
+    ])
+
+    with tab_posts:
+        if not posts_usuario:
+            st.info("Este usuário ainda não fez publicações.", icon=":material/inbox:")
+        for post in posts_usuario:
+            render_card_post(post, uid, prefixo_key=f"prof_{alvo_id}")
+
+    with tab_seg:
+        if not seguidores:
+            st.caption("Nenhum seguidor ativo no momento.")
+        for seg in seguidores:
+            with cartao():
+                col_s1, col_s2 = st.columns([3, 1], vertical_alignment="center")
+                with col_s1:
+                    render_usuario(
+                        seg["nome"],
+                        seg["username"],
+                        detalhe="perfil privado" if seg.get("privacidade") == "privado" else "perfil público",
+                        tamanho=34,
+                    )
+                with col_s2:
+                    if seg["user_id"] != uid:
+                        if st.button(":material/visibility: Ver perfil", key=f"seg_prof_{alvo_id}_{seg['user_id']}", use_container_width=True):
+                            abrir_perfil(seg["user_id"])
+
+
+# ============================================================================
+# TELA 1: LOGIN E CADASTRO DE PERFIL
 # ============================================================================
 def render_auth():
     _, centro, _ = st.columns([1, 2, 1])
@@ -432,6 +659,7 @@ def render_auth():
                         st.session_state["usuario"] = user
                         st.session_state["alerta_login"] = alerta
                         st.session_state["dispositivo_atual"] = dispositivo[0]
+                        st.session_state["perfil_selecionado"] = None
                         st.rerun()
 
         with tab_cadastro:
@@ -475,7 +703,7 @@ def render_feed(user: dict):
     # --- COLUNA ESQUERDA: PUBLICAR E TIMELINE ---
     with col_feed:
         titulo_pagina("dynamic_feed", "Feed", "Publicações suas e de quem você segue.")
-        usuarios_marcaveis = social_repo.listar_seguidos_de(uid, uid)
+        usuarios_marcaveis = content_repo.listar_marcaveis(uid)
         with st.form("form_postar", clear_on_submit=True):
             st.markdown("**:material/edit_square: Nova publicação**")
             texto = st.text_area(
@@ -486,8 +714,7 @@ def render_feed(user: dict):
             c1, c2 = st.columns(2)
             with c1:
                 topico = st.text_input("Tópico (opcional)", placeholder="Ex: Ciencia de Dados")
-                patrocinado = st.checkbox(":material/campaign: Publicar como conteúdo patrocinado")
-                patrocinado = bool(patrocinado)
+                patrocinado = bool(st.checkbox(":material/campaign: Publicar como conteúdo patrocinado"))
                 url_destino = st.text_input(
                     "URL de destino (obrigatória se patrocinado)",
                     placeholder="https://...",
@@ -507,23 +734,16 @@ def render_feed(user: dict):
             if st.form_submit_button(":material/send: Publicar", type="primary"):
                 try:
                     midias = []
-
-                    # 1. Prioriza arquivo enviado diretamente do computador
                     if arquivo_local is not None:
                         mime = arquivo_local.type or ""
                         dados_bytes = arquivo_local.getvalue()
-
                         if mime.startswith("image/"):
                             b64 = base64.b64encode(dados_bytes).decode("utf-8")
-                            data_uri = f"data:{mime};base64,{b64}"
-                            midias.append({"tipo": "imagem", "url": data_uri})
-
+                            midias.append({"tipo": "imagem", "url": f"data:{mime};base64,{b64}"})
                         elif mime.startswith("video/"):
                             destino = UPLOAD_DIR / f"{uid}_{arquivo_local.name}"
                             destino.write_bytes(dados_bytes)
                             midias.append({"tipo": "video", "url": str(destino)})
-
-                    # 2. Caso contrário, usa a URL externa se foi preenchida
                     elif midia_url.strip():
                         eh_video = any(
                             midia_url.lower().endswith(ext) for ext in (".mp4", ".webm", ".mov")
@@ -557,94 +777,7 @@ def render_feed(user: dict):
             st.info("Nenhuma publicação visível no momento.", icon=":material/inbox:")
 
         for post in posts:
-            pid = post["post_id"]
-            with cartao():
-                render_usuario(
-                    post["autor_nome"],
-                    post["autor_username"],
-                    direita=formatar_data(post["criado_em"]),
-                )
-
-                st.write(post["texto"])
-
-                # Renderiza imagens e vídeos associados ao post
-                for midia in post.get("midias", []):
-                    url = midia.get("url")
-                    tipo = midia.get("tipo", "imagem")
-                    if not url:
-                        continue
-                    try:
-                        if tipo == "video" or any(
-                            url.lower().endswith(ext) for ext in (".mp4", ".webm", ".mov")
-                        ):
-                            st.video(url)
-                        else:
-                            st.image(url, width=480)
-                    except Exception:
-                        st.warning(f"Mídia indisponível: {url}", icon=":material/broken_image:")
-
-                render_chips(
-                    [(post.get("topico"), "")]
-                    + [(f"@{m}", "destaque") for m in post.get("marcados") or []]
-                    + [(f"#{tag}", "neutro") for tag in post.get("hashtags") or []]
-                )
-
-                curtidas = content_repo.obter_curtidas_post(uid, pid)
-                comentarios = content_repo.obter_comentarios_post(uid, pid)
-                ja_curtiu = any(c["user_id"] == uid for c in curtidas)
-
-                # Barra de ações do post
-                a1, a2, a3, a4 = st.columns(4, vertical_alignment="center")
-                with a1:
-                    if ja_curtiu:
-                        if st.button(
-                            f":material/favorite: Curtido · {len(curtidas)}",
-                            key=f"unlike_{pid}",
-                            type="primary",
-                            help="Clique para descurtir",
-                            use_container_width=True,
-                        ):
-                            content_repo.descurtir_post(uid, pid)
-                            st.rerun()
-                    else:
-                        if st.button(
-                            f":material/favorite: Curtir · {len(curtidas)}",
-                            key=f"like_{pid}",
-                            use_container_width=True,
-                        ):
-                            content_repo.like_post(uid, pid, reacao="love")
-                            st.rerun()
-                with a2:
-                    if st.button(":material/repeat: Repostar", key=f"share_{pid}", use_container_width=True):
-                        try:
-                            content_repo.compartilhar(uid, pid)
-                            st.toast("Post compartilhado!", icon=":material/repeat:")
-                        except Exception as exc:
-                            st.error(str(exc), icon=":material/error:")
-                with a3:
-                    if st.button(":material/visibility: Marcar visto", key=f"view_{pid}", use_container_width=True):
-                        content_repo.registrar_visualizacao(uid, pid)
-                        st.toast("Visualização registrada no grafo.", icon=":material/visibility:")
-                with a4:
-                    st.caption(f":material/chat_bubble: {len(comentarios)} comentários")
-
-                with st.expander(f":material/forum: Ver / adicionar comentários ({len(comentarios)})"):
-                    for com in comentarios:
-                        st.markdown(
-                            f'<div class="x4-comment">{avatar_html(com["autor_nome"], 28)}'
-                            f'<div class="x4-comment-body"><span class="x4-user-name">{escape(com["autor_nome"] or "")}</span> '
-                            f'<span class="x4-user-handle">@{escape(com["autor_username"] or "")}</span>'
-                            f'<div>{escape(com["texto"] or "")}</div></div></div>',
-                            unsafe_allow_html=True,
-                        )
-                    with st.form(f"form_com_{pid}", clear_on_submit=True):
-                        txt_com = st.text_input("Escreva um comentário...", key=f"in_com_{pid}")
-                        if st.form_submit_button(":material/send: Comentar"):
-                            try:
-                                content_repo.comentar(uid, pid, txt_com)
-                                st.rerun()
-                            except Exception as exc:
-                                st.error(str(exc), icon=":material/error:")
+            render_card_post(post, uid, prefixo_key="feed")
 
         # Seção de Reposts
         reposts = content_repo.obter_compartilhamentos(uid)
@@ -688,14 +821,24 @@ def render_feed(user: dict):
                         st.caption(p_rec["motivo_afinidade"])
                 if p_rec.get("bio"):
                     st.caption(p_rec["bio"])
-                if st.button(
-                    ":material/person_add: Seguir",
-                    key=f"rec_follow_{p_rec['user_id']}_{idx}",
-                    use_container_width=True,
-                ):
-                    status = social_repo.seguir_usuario(uid, p_rec["user_id"])
-                    st.toast(f"Status: {status}", icon=":material/person_add:")
-                    st.rerun()
+                b_rec1, b_rec2 = st.columns(2)
+                with b_rec1:
+                    if st.button(
+                        ":material/person: Ver perfil",
+                        key=f"rec_prof_{p_rec['user_id']}_{idx}",
+                        use_container_width=True,
+                    ):
+                        abrir_perfil(p_rec["user_id"])
+                with b_rec2:
+                    if st.button(
+                        ":material/person_add: Seguir",
+                        key=f"rec_follow_{p_rec['user_id']}_{idx}",
+                        type="primary",
+                        use_container_width=True,
+                    ):
+                        status = social_repo.seguir_usuario(uid, p_rec["user_id"])
+                        st.toast(f"Status: {status}", icon=":material/person_add:")
+                        st.rerun()
 
         # 2. Posts Recomendados
         titulo_secao("auto_awesome", "Posts sugeridos")
@@ -715,7 +858,7 @@ def render_feed(user: dict):
                     content_repo.registrar_visualizacao(uid, pr["post_id"])
                     st.rerun()
 
-        # 3. Anúncios Patrocinados (Segmentados pelo Cluster)
+        # 3. Anúncios Patrocinados
         titulo_secao("campaign", "Patrocinados")
         anuncios = rec_repo.listar_anuncios_sugeridos(uid)
         if not anuncios:
@@ -767,7 +910,7 @@ def render_conexoes(user: dict):
     titulo_pagina(
         "group",
         "Rede e privacidade",
-        "Encontre pessoas, gerencie quem você segue e controle bloqueios e silenciamentos.",
+        "Busque perfis para visualizar informações, gerencie quem você segue e controle bloqueios.",
     )
 
     col1, col2 = st.columns([1.25, 1], gap="large")
@@ -787,62 +930,20 @@ def render_conexoes(user: dict):
             alvo_id = alvo["user_id"]
             with cartao():
                 privacidade = alvo.get("privacidade", "publico")
-                topo, b4 = st.columns([3, 1.3], vertical_alignment="center")
-                with topo:
+                c_info, c_btn = st.columns([3, 1.3], vertical_alignment="center")
+                with c_info:
                     render_usuario(
                         alvo["nome"],
                         alvo["username"],
                         detalhe="perfil privado" if privacidade == "privado" else "perfil público",
                     )
-                    if alvo.get("bio"):
-                        st.caption(alvo["bio"])
-                b1, b2, b3 = st.columns(3)
-                with b1:
-                    if st.button(":material/person_add: Seguir", key=f"flw_{alvo_id}", use_container_width=True):
-                        try:
-                            st_res = social_repo.seguir_usuario(uid, alvo_id)
-                            st.success(f"Relacionamento: {st_res}", icon=":material/check_circle:")
-                            st.rerun()
-                        except Exception as exc:
-                            st.error(str(exc), icon=":material/error:")
-                with b2:
-                    with st.popover(":material/volume_off: Silenciar", use_container_width=True):
-                        duracao = st.selectbox(
-                            "Duração",
-                            ["indeterminado", "24 horas", "7 dias", "30 dias"],
-                            key=f"dur_mut_{alvo_id}",
-                        )
-                        if st.button("Confirmar", key=f"mut_{alvo_id}", type="primary"):
-                            social_repo.mutar(uid, alvo_id, duracao=duracao)
-                            st.toast(f"@{alvo['username']} silenciado ({duracao}).", icon=":material/volume_off:")
-                            st.rerun()
-                with b3:
-                    if st.button(":material/block: Bloquear", key=f"blk_{alvo_id}", use_container_width=True):
-                        social_repo.bloquear(uid, alvo_id, motivo="Bloqueio via interface")
-                        st.warning(f"@{alvo['username']} bloqueado.", icon=":material/block:")
-                        st.rerun()
-                with b4:
+                with c_btn:
                     if st.button(
-                        ":material/group: Seguidos",
-                        key=f"ver_seg_{alvo_id}",
-                        help="Mostrar ou ocultar quem este perfil segue",
+                        ":material/person: Ver perfil",
+                        key=f"abrir_perf_{alvo_id}",
                         use_container_width=True,
                     ):
-                        st.session_state[f"mostrar_seg_{alvo_id}"] = not st.session_state.get(
-                            f"mostrar_seg_{alvo_id}", False
-                        )
-
-                if st.session_state.get(f"mostrar_seg_{alvo_id}", False):
-                    seguidos_do_alvo = social_repo.listar_seguidos_de(uid, alvo_id)
-                    if not seguidos_do_alvo:
-                        st.caption("Lista oculta (perfil privado) ou usuário não segue ninguém.")
-                    else:
-                        st.caption(
-                            "Segue: "
-                            + ", ".join(
-                                f"**{s['nome']}** (`@{s['username']}`)" for s in seguidos_do_alvo
-                            )
-                        )
+                        abrir_perfil(alvo_id)
 
     with col2:
         titulo_secao("notifications", "Solicitações pendentes")
@@ -852,14 +953,24 @@ def render_conexoes(user: dict):
         for pend in pendentes:
             with cartao():
                 render_usuario(pend["nome"], pend["username"], detalhe="quer seguir você")
-                if st.button(
-                    ":material/check: Aceitar solicitação",
-                    key=f"acc_{pend['user_id']}",
-                    type="primary",
-                ):
-                    social_repo.aceitar_seguidor(pend["user_id"], uid)
-                    st.success("Solicitação aprovada!", icon=":material/check_circle:")
-                    st.rerun()
+                b_acc1, b_acc2 = st.columns(2)
+                with b_acc1:
+                    if st.button(
+                        ":material/person: Ver perfil",
+                        key=f"pend_prof_{pend['user_id']}",
+                        use_container_width=True,
+                    ):
+                        abrir_perfil(pend["user_id"])
+                with b_acc2:
+                    if st.button(
+                        ":material/check: Aceitar",
+                        key=f"acc_{pend['user_id']}",
+                        type="primary",
+                        use_container_width=True,
+                    ):
+                        social_repo.aceitar_seguidor(pend["user_id"], uid)
+                        st.success("Solicitação aprovada!", icon=":material/check_circle:")
+                        st.rerun()
 
         st.write("")
         titulo_secao("how_to_reg", "Perfis que você segue")
@@ -869,19 +980,16 @@ def render_conexoes(user: dict):
         else:
             with cartao():
                 for seg in seguidos:
-                    c_s1, c_s2 = st.columns([1.8, 1.4], vertical_alignment="center")
+                    c_s1, c_s2 = st.columns([2.2, 1], vertical_alignment="center")
                     with c_s1:
                         render_usuario(seg["nome"], seg["username"], tamanho=32)
-                        if seg.get("bio"):
-                            st.caption(seg["bio"])
                     with c_s2:
                         if st.button(
-                            ":material/person_remove: Deixar de seguir",
-                            key=f"unflw_{seg['user_id']}",
+                            ":material/person: Perfil",
+                            key=f"seg_abrir_{seg['user_id']}",
                             use_container_width=True,
                         ):
-                            social_repo.parar_seguir(uid, seg["user_id"])
-                            st.rerun()
+                            abrir_perfil(seg["user_id"])
 
         st.write("")
         titulo_secao("block", "Bloqueados e silenciados")
@@ -1060,16 +1168,24 @@ usuario_logado = st.session_state["usuario"]
 if not usuario_logado:
     render_auth()
 else:
+    perfil_atual = (
+        user_repo.obter_perfil_detalhado(usuario_logado["user_id"], usuario_logado["user_id"])
+        or usuario_logado
+    )
+
     with st.sidebar:
         st.markdown(
             '<div class="x4-brand-sm"><div class="x4-logo sm">x4</div><span>x4good</span></div>',
             unsafe_allow_html=True,
         )
         with cartao():
-            render_usuario(usuario_logado["nome"], usuario_logado["username"], tamanho=44)
-            st.caption(rotulo_privacidade(usuario_logado["privacidade"]))
-            if usuario_logado.get("bio"):
-                st.caption(usuario_logado["bio"])
+            render_usuario(perfil_atual["nome"], perfil_atual["username"], tamanho=44)
+            st.caption(rotulo_privacidade(perfil_atual["privacidade"]))
+            if perfil_atual.get("bio"):
+                st.caption(perfil_atual["bio"])
+            if st.button(":material/account_circle: Meu perfil", use_container_width=True):
+                abrir_perfil(usuario_logado["user_id"])
+
         st.caption("Navegação")
         menu = st.radio(
             "Navegação",
@@ -1081,9 +1197,9 @@ else:
         if st.button(":material/logout: Sair", use_container_width=True):
             st.session_state["usuario"] = None
             st.session_state["alerta_login"] = None
+            st.session_state["perfil_selecionado"] = None
             st.rerun()
 
-    # Exibe alerta caso o último login tenha ocorrido de dispositivo ou local inédito
     alerta = st.session_state.get("alerta_login")
     if alerta and alerta.get("alerta_seguranca"):
         motivos = []
@@ -1097,11 +1213,13 @@ else:
             icon=":material/gpp_maybe:",
         )
 
-    if menu == "Feed & Recomendações":
-        render_feed(usuario_logado)
+    if st.session_state.get("perfil_selecionado"):
+        render_perfil_detalhe(usuario_logado["user_id"], st.session_state["perfil_selecionado"])
+    elif menu == "Feed & Recomendações":
+        render_feed(perfil_atual)
     elif menu == "Rede & Privacidade":
-        render_conexoes(usuario_logado)
+        render_conexoes(perfil_atual)
     elif menu == "Eventos":
-        render_eventos(usuario_logado)
+        render_eventos(perfil_atual)
     elif menu == "Segurança & Auditoria":
-        render_seguranca(usuario_logado)
+        render_seguranca(perfil_atual)

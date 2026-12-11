@@ -54,6 +54,36 @@ RETURN buscado.user_id AS user_id,
        buscado.privacidade AS privacidade
 ORDER BY buscado.nome;
 
+-- name: obter_perfil_detalhado
+// Retorna dados completos de um perfil, status de relacionamento e lista de seguidores (respeitando privacidade)
+MATCH (u:User {user_id: $user_id})
+MATCH (alvo:User {user_id: $alvo_id})
+WHERE NOT (u)-[:BLOCKED]-(alvo)
+OPTIONAL MATCH (u)-[f_out:FOLLOWS]->(alvo)
+OPTIONAL MATCH (alvo)-[f_in:FOLLOWS {status: 'ativo'}]->(u)
+OPTIONAL MATCH (u)-[m:MUTED]->(alvo)
+WHERE m IS NULL OR m.expira_em IS NULL OR m.expira_em > datetime()
+WITH u, alvo, f_out, f_in, m,
+     (alvo = u OR alvo.privacidade = 'publico' OR f_out.status = 'ativo') AS pode_ver_conteudo
+OPTIONAL MATCH (seg:User)-[:FOLLOWS {status: 'ativo'}]->(alvo)
+WHERE pode_ver_conteudo AND NOT (u)-[:BLOCKED]-(seg)
+RETURN alvo.user_id AS user_id,
+       alvo.username AS username,
+       alvo.nome AS nome,
+       alvo.bio AS bio,
+       alvo.privacidade AS privacidade,
+       alvo.criado_em AS criado_em,
+       f_out.status AS status_seguindo,
+       (f_in IS NOT NULL) AS me_segue,
+       (m IS NOT NULL) AS silenciado,
+       pode_ver_conteudo,
+       collect(DISTINCT CASE WHEN seg IS NOT NULL THEN {
+           user_id: seg.user_id,
+           username: seg.username,
+           nome: seg.nome,
+           privacidade: seg.privacidade
+       } END) AS seguidores;
+
 
 // GRAFO SOCIAL: SEGUIMENTO, AMIZADE MÚTUA, BLOQUEIO E SILENCIAMENTO
 
@@ -185,6 +215,22 @@ RETURN collect(DISTINCT {user_id: bloq.user_id, username: bloq.username, nome: b
 
 // CONTEÚDO, FEED E ENGAJAMENTO (POSTS, MÍDIAS, COMENTÁRIOS, CURTIDAS, REPOSTS)
 
+-- name: listar_marcaveis
+// Lista perfis publicos e usuarios com seguimento ativo (sem bloqueio) para marcacao em posts
+MATCH (u:User {user_id: $user_id})
+MATCH (m:User)
+WHERE m <> u
+  AND NOT (u)-[:BLOCKED]-(m)
+  AND (
+      m.privacidade = 'publico'
+      OR EXISTS((u)-[:FOLLOWS {status: 'ativo'}]->(m))
+      OR EXISTS((m)-[:FOLLOWS {status: 'ativo'}]->(u))
+  )
+RETURN m.user_id AS user_id,
+       m.username AS username,
+       m.nome AS nome
+ORDER BY m.nome;
+
 -- name: obter_feed
 // Retorna posts visiveis ao usuario, filtrando bloqueados, mutados e respeitando perfis privados
 MATCH (u:User {user_id: $user_id})
@@ -210,6 +256,34 @@ RETURN p.post_id AS post_id,
        autor.user_id AS autor_id,
        autor.username AS autor_username,
        autor.nome AS autor_nome,
+       t.nome AS topico,
+       collect(DISTINCT h.tag) AS hashtags,
+       collect(DISTINCT marc.username) AS marcados,
+       collect(DISTINCT {media_id: m.media_id, tipo: m.tipo, url: m.url}) AS midias
+ORDER BY p.criado_em DESC;
+
+-- name: listar_posts_usuario
+// Lista os posts de um usuario especifico se o perfil for publico ou se o visitante for seguidor ativo
+MATCH (u:User {user_id: $user_id})
+MATCH (alvo:User {user_id: $alvo_id})-[:POSTED]->(p:Post)
+WHERE NOT (u)-[:BLOCKED]-(alvo)
+  AND NOT p:Advertisement
+  AND (
+      alvo = u
+      OR alvo.privacidade = 'publico'
+      OR EXISTS((u)-[:FOLLOWS {status: 'ativo'}]->(alvo))
+  )
+OPTIONAL MATCH (p)-[:HAS_TOPIC]->(t:Topic)
+OPTIONAL MATCH (p)-[:HAS_HASHTAG]->(h:Hashtag)
+OPTIONAL MATCH (p)-[:HAS_MEDIA]->(m:Media)
+OPTIONAL MATCH (marc:User)-[:TAGGED_IN]->(p)
+WHERE marc IS NULL OR NOT (u)-[:BLOCKED]-(marc)
+RETURN p.post_id AS post_id,
+       p.texto AS texto,
+       p.criado_em AS criado_em,
+       alvo.user_id AS autor_id,
+       alvo.username AS autor_username,
+       alvo.nome AS autor_nome,
        t.nome AS topico,
        collect(DISTINCT h.tag) AS hashtags,
        collect(DISTINCT marc.username) AS marcados,
@@ -272,7 +346,8 @@ WHERE m.user_id IN coalesce($marcados_ids, [])
   AND m <> u
   AND NOT (u)-[:BLOCKED]-(m)
   AND (
-      EXISTS((u)-[:FOLLOWS {status: 'ativo'}]->(m))
+      m.privacidade = 'publico'
+      OR EXISTS((u)-[:FOLLOWS {status: 'ativo'}]->(m))
       OR EXISTS((m)-[:FOLLOWS {status: 'ativo'}]->(u))
   )
 FOREACH (_ IN CASE WHEN m IS NOT NULL THEN [1] ELSE [] END |
@@ -417,7 +492,6 @@ CREATE (e:Event {
 })
 CREATE (u)-[:CREATED_EVENT {timestamp: datetime()}]->(e)
 WITH e
-// vincular localizações que realmente existam cadastradas
 OPTIONAL MATCH (l:Location {location_id: $location_id})
 FOREACH (_ IN CASE WHEN $location_id IS NOT NULL AND trim($location_id) <> '' THEN [1] ELSE [] END |
     MERGE (e)-[:AT_LOCATION]->(l)
