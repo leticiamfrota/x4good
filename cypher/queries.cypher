@@ -33,7 +33,7 @@ CREATE (u:User {
 });
 
 -- name: buscar_usuarios
-// Pesquisa perfis por nome ou username, respeitando bloqueios e privacidade
+// Pesquisa perfis por nome ou username (publicos e privados), ocultando o proprio usuario e bloqueios
 MATCH (u:User {user_id: $user_id})
 MATCH (buscado:User)
 WHERE buscado <> u
@@ -41,11 +41,6 @@ WHERE buscado <> u
   AND (
       toLower(buscado.nome) CONTAINS toLower(trim($termo))
       OR toLower(buscado.username) CONTAINS toLower(trim($termo))
-  )
-  AND (
-      buscado.privacidade = 'publico'
-      OR EXISTS((u)-[:FOLLOWS {status: 'ativo'}]->(buscado))
-      OR toLower(buscado.username) = toLower(trim($termo))
   )
 RETURN buscado.user_id AS user_id,
        buscado.username AS username,
